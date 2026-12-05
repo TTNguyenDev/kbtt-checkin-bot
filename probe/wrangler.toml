@@ -1,0 +1,9 @@
+name = "kbtt-probe"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Secrets (set with `npx wrangler secret put <NAME>`, never committed):
+#   DEMO_USER  – demo account username (from the API doc)
+#   DEMO_PASS  – demo account password (from the API doc)
+#   PROBE_KEY  – random string; the report is only served at /?key=<PROBE_KEY>

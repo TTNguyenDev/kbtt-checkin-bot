@@ -1,0 +1,15 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.*.example
+.dev.vars
+.probe_key
+.setup_key
+
+# Build / tooling
+node_modules/
+.wrangler/
+.DS_Store
+
+# Reference document (kept locally)
+*.pdf

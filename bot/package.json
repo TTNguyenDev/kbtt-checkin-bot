@@ -1,0 +1,21 @@
+{
+  "name": "kbtt-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "deploy:dev": "vitest run && wrangler deploy",
+    "deploy:prod": "vitest run && wrangler deploy --env prod",
+    "secrets:dev": "node scripts/secrets.mjs dev",
+    "secrets:prod": "node scripts/secrets.mjs prod",
+    "setup:dev": "node scripts/setup.mjs dev",
+    "setup:prod": "node scripts/setup.mjs prod"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9",
+    "wrangler": "^4.171.0"
+  }
+}

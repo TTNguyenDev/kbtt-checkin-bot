@@ -1,0 +1,19 @@
+{
+ "source": "https://api-kbtt.ai-vlab.com",
+ "fetchedAt": "2026-12-05T07:17:01.053Z",
+ "doc": "API 11 – id is the value for noiCuTru",
+ "items": [
+  {
+   "id": 1,
+   "name": "Thường trú"
+  },
+  {
+   "id": 2,
+   "name": "Tạm trú"
+  },
+  {
+   "id": 3,
+   "name": "Khác"
+  }
+ ]
+}

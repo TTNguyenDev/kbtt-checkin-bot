@@ -1,0 +1,211 @@
+{
+ "source": "https://api-kbtt.ai-vlab.com",
+ "fetchedAt": "2026-12-05T07:17:01.053Z",
+ "doc": "API 7 – maTT is the value for maTT",
+ "items": [
+  {
+   "maTT": "805",
+   "tenTT": "An Giang",
+   "tenTTEn": "AN GIANG",
+   "maTTChu": "AG"
+  },
+  {
+   "maTT": "223",
+   "tenTT": "Bắc Ninh",
+   "tenTTEn": "BAC NINH",
+   "maTTChu": "BN"
+  },
+  {
+   "maTT": "203",
+   "tenTT": "Cao Bằng",
+   "tenTTEn": "CAO BANG",
+   "maTTChu": "CB"
+  },
+  {
+   "maTT": "823",
+   "tenTT": "Cà Mau",
+   "tenTTEn": "CA MAU",
+   "maTTChu": "CM"
+  },
+  {
+   "maTT": "603",
+   "tenTT": "Gia Lai",
+   "tenTTEn": "GIA LAI",
+   "maTTChu": "GL"
+  },
+  {
+   "maTT": "405",
+   "tenTT": "Hà Tĩnh",
+   "tenTTEn": "HA TINH",
+   "maTTChu": "HI"
+  },
+  {
+   "maTT": "109",
+   "tenTT": "Hưng Yên",
+   "tenTTEn": "HUNG YEN",
+   "maTTChu": "HY"
+  },
+  {
+   "maTT": "511",
+   "tenTT": "Khánh Hòa",
+   "tenTTEn": "KHANH HOA",
+   "maTTChu": "KH"
+  },
+  {
+   "maTT": "301",
+   "tenTT": "Lai Châu",
+   "tenTTEn": "LAI CHAU",
+   "maTTChu": "LH"
+  },
+  {
+   "maTT": "205",
+   "tenTT": "Lào Cai",
+   "tenTTEn": "LAO CAI",
+   "maTTChu": "LC"
+  },
+  {
+   "maTT": "703",
+   "tenTT": "Lâm Đồng",
+   "tenTTEn": "LAM DONG",
+   "maTTChu": "LD"
+  },
+  {
+   "maTT": "209",
+   "tenTT": "Lạng Sơn",
+   "tenTTEn": "LANG SON",
+   "maTTChu": "LS"
+  },
+  {
+   "maTT": "403",
+   "tenTT": "Nghệ An",
+   "tenTTEn": "NGHE AN",
+   "maTTChu": "NA"
+  },
+  {
+   "maTT": "117",
+   "tenTT": "Ninh Bình",
+   "tenTTEn": "NINH BINH",
+   "maTTChu": "NB"
+  },
+  {
+   "maTT": "217",
+   "tenTT": "Phú Thọ",
+   "tenTTEn": "PHU THO",
+   "maTTChu": "PT"
+  },
+  {
+   "maTT": "505",
+   "tenTT": "Quảng Ngãi",
+   "tenTTEn": "QUANG NGAI",
+   "maTTChu": "QG"
+  },
+  {
+   "maTT": "409",
+   "tenTT": "Quảng Trị",
+   "tenTTEn": "QUANG TRI",
+   "maTTChu": "QT"
+  },
+  {
+   "maTT": "303",
+   "tenTT": "Sơn La",
+   "tenTTEn": "SON LA",
+   "maTTChu": "SL"
+  },
+  {
+   "maTT": "401",
+   "tenTT": "Thanh Hóa",
+   "tenTTEn": "THANH HOA",
+   "maTTChu": "TH"
+  },
+  {
+   "maTT": "215",
+   "tenTT": "Thái Nguyên",
+   "tenTTEn": "THAI NGUYEN",
+   "maTTChu": "TN"
+  },
+  {
+   "maTT": "815",
+   "tenTT": "TP. Cần Thơ",
+   "tenTTEn": "CAN THO City",
+   "maTTChu": "CT"
+  },
+  {
+   "maTT": "411",
+   "tenTT": "TP. Huế",
+   "tenTTEn": "HUE City",
+   "maTTChu": "HU"
+  },
+  {
+   "maTT": "101",
+   "tenTT": "TP. Hà Nội",
+   "tenTTEn": "HA NOI City",
+   "maTTChu": "HN"
+  },
+  {
+   "maTT": "103",
+   "tenTT": "TP. Hải Phòng",
+   "tenTTEn": "HAI PHONG City",
+   "maTTChu": "HP"
+  },
+  {
+   "maTT": "701",
+   "tenTT": "TP. Hồ Chí Minh",
+   "tenTTEn": "HO CHI MINH City",
+   "maTTChu": "HM"
+  },
+  {
+   "maTT": "225",
+   "tenTT": "TP. Quảng Ninh",
+   "tenTTEn": "QUANG NINH City",
+   "maTTChu": "QN"
+  },
+  {
+   "maTT": "501",
+   "tenTT": "TP. Đà Nẵng",
+   "tenTTEn": "DA NANG City",
+   "maTTChu": "DN"
+  },
+  {
+   "maTT": "713",
+   "tenTT": "TP. Đồng Nai",
+   "tenTTEn": "DONG NAI City",
+   "maTTChu": "DA"
+  },
+  {
+   "maTT": "211",
+   "tenTT": "Tuyên Quang",
+   "tenTTEn": "TUYEN QUANG",
+   "maTTChu": "TQ"
+  },
+  {
+   "maTT": "709",
+   "tenTT": "Tây Ninh",
+   "tenTTEn": "TAY NINH",
+   "maTTChu": "TI"
+  },
+  {
+   "maTT": "809",
+   "tenTT": "Vĩnh Long",
+   "tenTTEn": "VINH LONG",
+   "maTTChu": "VL"
+  },
+  {
+   "maTT": "302",
+   "tenTT": "Điện Biên",
+   "tenTTEn": "DIEN BIEN",
+   "maTTChu": "DB"
+  },
+  {
+   "maTT": "605",
+   "tenTT": "Đắk Lắk",
+   "tenTTEn": "DAK LAK",
+   "maTTChu": "DL"
+  },
+  {
+   "maTT": "803",
+   "tenTT": "Đồng Tháp",
+   "tenTTEn": "DONG THAP",
+   "maTTChu": "DT"
+  }
+ ]
+}

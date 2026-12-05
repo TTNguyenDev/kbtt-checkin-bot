@@ -1,0 +1,34 @@
+# Two separate Workers, each with its own Telegram bot, storage and KBTT API:
+#   dev  (default): `wrangler deploy`            -> kbtt-bot-dev,  demo API
+#   prod          : `wrangler deploy --env prod` -> kbtt-bot-prod, real API
+# Secrets come from .env.dev / .env.prod via `npm run secrets:dev` / `npm run secrets:prod`.
+
+name = "kbtt-bot-dev"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+[vars]
+KBTT_BASE = "https://api-kbtt.ai-vlab.com"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "ad8cf8b0b7734889aba6c37ea92b89fd"
+
+[triggers]
+# Every 3 hours from 08:00 to 20:00 Vietnam time: remind the owner about pending requests.
+crons = ["0 1-13/3 * * *"]
+
+[env.prod]
+name = "kbtt-bot-prod"
+workers_dev = true
+
+[env.prod.vars]
+KBTT_BASE = "https://api-tbltkbtt.bocongan.gov.vn"
+
+[[env.prod.kv_namespaces]]
+binding = "KV"
+id = "6949dcff478846a598b5ccf76956c6ba"
+
+[env.prod.triggers]
+crons = ["0 1-13/3 * * *"]

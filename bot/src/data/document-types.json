@@ -1,0 +1,39 @@
+{
+ "source": "https://api-kbtt.ai-vlab.com",
+ "fetchedAt": "2026-12-05T07:17:01.053Z",
+ "doc": "API 10 – id is the value for loaiGiayTo",
+ "items": [
+  {
+   "id": 1,
+   "name": "Thẻ CCCD"
+  },
+  {
+   "id": 2,
+   "name": "Thẻ CMND"
+  },
+  {
+   "id": 3,
+   "name": "Giấy phép lái xe"
+  },
+  {
+   "id": 4,
+   "name": "Hộ chiếu"
+  },
+  {
+   "id": 5,
+   "name": "Giấy khai sinh"
+  },
+  {
+   "id": 6,
+   "name": "Thẻ BHYT"
+  },
+  {
+   "id": 7,
+   "name": "Thông báo số định danh cá nhân"
+  },
+  {
+   "id": 8,
+   "name": "Thẻ Căn Cước"
+  }
+ ]
+}
