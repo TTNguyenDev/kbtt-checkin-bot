@@ -1,9 +1,10 @@
 import type { Env } from "./types";
 import { Bot } from "./bot";
+export { Gate } from "./gate";
 import { Tg } from "./telegram";
 import { LANGS, t as tr, type Key, type Lang } from "./i18n";
 
-async function setup(env: Env, origin: string): Promise<Response> {
+async function setup(env: Env, origin: string, drop: boolean): Promise<Response> {
   const tg = new Tg(env.TELEGRAM_TOKEN);
   const me = await tg.call("getMe", {});
   if (me?.result?.username) await env.KV.put("botname", me.result.username);
@@ -11,11 +12,11 @@ async function setup(env: Env, origin: string): Promise<Response> {
     url: `${origin}/webhook`,
     secret_token: env.WEBHOOK_SECRET,
     allowed_updates: ["message", "callback_query"],
-    drop_pending_updates: true,
+    drop_pending_updates: drop, // keep queued guest messages unless explicitly asked
   });
   // Command menus: English by default, Vietnamese for Telegram apps set to Vietnamese.
   const guestKeys = ["checkin", "checkout", "cancel", "language", "help"] as const;
-  const ownerKeys = ["invite", "pending", "active", "reject", "checkin", "checkout", "cancel", "language", "whoami", "help"] as const;
+  const ownerKeys = ["invite", "invites", "pending", "active", "reject", "checkin", "checkout", "cancel", "language", "whoami", "help"] as const;
   const menu = (keys: readonly string[], lang: Lang) => keys.map((k) => ({ command: k, description: tr(lang, `cmd.${k}` as Key) }));
   const commands: Record<string, unknown> = {};
   for (const lang of LANGS) {
@@ -41,6 +42,13 @@ async function setup(env: Env, origin: string): Promise<Response> {
   return Response.json({ bot: me?.result?.username ?? me, webhook, commands, ownerCommands, kbttBase: env.KBTT_BASE, tokenCheck });
 }
 
+/** Run work through the Gate Durable Object when it's bound (production), else directly (tests). */
+async function viaGate(env: Env, body: unknown, direct: () => Promise<unknown>) {
+  if (!env.GATE) return direct();
+  const stub = env.GATE.get(env.GATE.idFromName("main"));
+  await stub.fetch("https://gate/", { method: "POST", body: JSON.stringify(body) });
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -50,19 +58,20 @@ export default {
       }
       const update = await req.json();
       try {
-        await new Bot(env).handle(update);
+        await viaGate(env, update, () => new Bot(env).handle(update));
       } catch (e) {
         console.error("update failed", e);
       }
-      return new Response("ok"); // always 200 so Telegram doesn't retry forever
+      return new Response("ok"); // always 200 so Telegram doesn't retry forever (duplicates are ignored anyway)
     }
-    if (url.pathname === "/setup" && env.SETUP_KEY && url.searchParams.get("key") === env.SETUP_KEY) {
-      return setup(env, url.origin);
+    // The key travels in a header, not the URL, so it never lands in access logs.
+    if (url.pathname === "/setup" && req.method === "POST" && env.SETUP_KEY && req.headers.get("X-Setup-Key") === env.SETUP_KEY) {
+      return setup(env, url.origin, url.searchParams.get("drop") === "1");
     }
     return new Response("Not found", { status: 404 });
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(new Bot(env).remindPending());
+    ctx.waitUntil(viaGate(env, { cron: true }, () => new Bot(env).remindPending()));
   },
 };

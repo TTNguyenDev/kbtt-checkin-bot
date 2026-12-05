@@ -1,5 +1,7 @@
 export interface Env {
   KV: KVNamespace;
+  /** Durable Object that runs updates one at a time (prevents double submissions). Optional so tests can run without it. */
+  GATE?: DurableObjectNamespace;
   KBTT_BASE: string;
   TELEGRAM_TOKEN: string;
   OWNER_CHAT_ID: string;
@@ -62,12 +64,29 @@ export interface Req {
   invite?: string;
   guest?: Guest; // checkin
   people?: Person[]; // checkout
-  status: "pending" | "failed" | "submitted" | "rejected";
+  status: ReqStatus;
   createdAt: number;
   lastError?: string;
+  /** When the current submission started (status "submitting"). */
+  submittingAt?: number;
+  /** API message on success, kept for the owner card. */
+  apiMessage?: string;
 }
 
+/**
+ * pending    → waiting for the owner
+ * submitting → API call in progress (no second submission allowed)
+ * failed     → API said no; safe to retry
+ * unknown    → we couldn't read the API's answer; it may or may not have been filed
+ * needs_fix  → sent back to the guest; cannot be approved until the guest resubmits
+ * submitted / rejected / expired → final
+ */
+export type ReqStatus = "pending" | "submitting" | "failed" | "unknown" | "needs_fix" | "submitted" | "rejected" | "expired";
+
 export interface Stay {
+  /** Hashed key parts: KV key is stay:<chatHid>:<pid>. */
+  chatHid: string;
+  pid: string;
   guest: Guest;
   chatId: number;
   reqId: string;

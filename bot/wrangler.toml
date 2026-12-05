@@ -15,6 +15,15 @@ KBTT_BASE = "https://api-kbtt.ai-vlab.com"
 binding = "KV"
 id = "ad8cf8b0b7734889aba6c37ea92b89fd"
 
+# Gate: one Durable Object that runs updates one at a time (no double submissions).
+[[durable_objects.bindings]]
+name = "GATE"
+class_name = "Gate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Gate"]
+
 [triggers]
 # Every 3 hours from 08:00 to 20:00 Vietnam time: remind the owner about pending requests.
 crons = ["0 1-13/3 * * *"]
@@ -29,6 +38,10 @@ KBTT_BASE = "https://api-tbltkbtt.bocongan.gov.vn"
 [[env.prod.kv_namespaces]]
 binding = "KV"
 id = "6949dcff478846a598b5ccf76956c6ba"
+
+[[env.prod.durable_objects.bindings]]
+name = "GATE"
+class_name = "Gate"
 
 [env.prod.triggers]
 crons = ["0 1-13/3 * * *"]

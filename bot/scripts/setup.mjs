@@ -5,7 +5,9 @@ import { readEnv, target } from "./env.mjs";
 const t = target(process.argv[2]);
 const env = readEnv(t.file);
 const base = `https://${t.worker}.chrisngg.workers.dev`;
-const res = await fetch(`${base}/setup?key=${encodeURIComponent(env.SETUP_KEY ?? "")}`);
+// Pass --drop to discard Telegram updates that queued up while the bot was offline.
+const drop = process.argv.includes("--drop") ? "?drop=1" : "";
+const res = await fetch(`${base}/setup${drop}`, { method: "POST", headers: { "X-Setup-Key": env.SETUP_KEY ?? "" } });
 if (!res.ok) {
   console.error(`${base}/setup -> HTTP ${res.status}. Deployed? Secrets uploaded?`);
   process.exit(1);

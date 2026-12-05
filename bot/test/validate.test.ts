@@ -13,7 +13,8 @@ describe("time", () => {
     expect(vnDateTimeStr(NOW)).toBe("2026-12-05 14:00:00");
     // 23:30 UTC on the 4th is already the 5th in Vietnam
     expect(vnDateStr(0, Date.parse("2026-12-04T23:30:00Z"))).toBe("2026-12-05");
-    expect(pretty("2026-12-05 14:00:00")).toBe("05/12/2026 14:00");
+    expect(pretty("2026-12-05 14:00:00")).toBe("05 Dec 2026 14:00");
+    expect(pretty("1990-05-01", "vi")).toBe("01 thg 5, 1990");
   });
 });
 

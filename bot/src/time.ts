@@ -19,10 +19,16 @@ export function vnToEpoch(dt: string): number {
   return Date.parse(dt.replace(" ", "T") + "+07:00");
 }
 
-/** "YYYY-MM-DD[ HH:mm:ss]" -> "DD/MM/YYYY[ HH:mm]" for display. */
-export function pretty(dt: string | undefined): string {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * "YYYY-MM-DD[ HH:mm:ss]" for display, with an unambiguous month:
+ * English "05 Dec 1990 14:30", Vietnamese "05 thg 12, 1990 14:30".
+ */
+export function pretty(dt: string | undefined, lang: "en" | "vi" = "en"): string {
   if (!dt) return "—";
   const [date, time] = dt.split(" ");
   const [y, m, d] = date.split("-");
-  return time ? `${d}/${m}/${y} ${time.slice(0, 5)}` : `${d}/${m}/${y}`;
+  const day = lang === "vi" ? `${d} thg ${+m}, ${y}` : `${d} ${MONTHS[+m - 1] ?? m} ${y}`;
+  return time ? `${day} ${time.slice(0, 5)}` : day;
 }

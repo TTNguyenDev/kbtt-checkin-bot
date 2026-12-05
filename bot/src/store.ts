@@ -20,9 +20,17 @@ export interface PutOpts {
 
 export class Store {
   private key: Promise<CryptoKey>;
+  private hkey: Promise<CryptoKey>;
 
   constructor(private kv: KVNamespace, encKeyB64: string) {
     this.key = crypto.subtle.importKey("raw", b64d(encKeyB64), "AES-GCM", false, ["encrypt", "decrypt"]);
+    this.hkey = crypto.subtle.importKey("raw", b64d(encKeyB64), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  }
+
+  /** Keyed hash for use in KV key names, so passport numbers and chat ids never appear in plain text. */
+  async hid(value: string | number): Promise<string> {
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await this.hkey, new TextEncoder().encode("id:" + value)));
+    return Array.from(sig.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   async get<T>(k: string): Promise<T | null> {
@@ -58,8 +66,12 @@ export class Store {
     do {
       const page = await this.kv.list({ prefix, cursor });
       for (const k of page.keys) {
-        const value = await this.get<T>(k.name);
-        if (value) out.push({ key: k.name, value });
+        try {
+          const value = await this.get<T>(k.name);
+          if (value) out.push({ key: k.name, value });
+        } catch (e) {
+          console.log(`skipping unreadable record ${k.name}: ${e}`);
+        }
       }
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor);

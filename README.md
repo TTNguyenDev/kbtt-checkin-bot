@@ -22,13 +22,18 @@ cp .env.dev.example .env.dev      # fill in values (never commit)
 npm test
 npm run deploy:dev                 # tests + deploy
 npm run secrets:dev                # upload .env.dev as Worker secrets
-npm run setup:dev                  # point the Telegram bot at the Worker
+npm run setup:dev                  # point the Telegram bot at the Worker (add -- --drop to discard queued updates)
 ```
 Use `:prod` variants for production.
 
 Guest flow: owner sends `/invite <room>` → guest opens the link → step-by-step form →
-owner taps **Approve & submit** → API 4. Early checkout: `/checkout` → approve → API 13.
-Owner commands: `/invite`, `/checkin`, `/pending`, `/active`, `/reject`, `/language`.
+owner taps **Approve & submit** → API 4. Early checkout: `/checkout` (guest picks who is leaving) → approve → API 13.
+Owner commands: `/invite`, `/invites` (revoke), `/checkin`, `/pending`, `/active` (= `/checkout`, per guest, with confirmation), `/reject`, `/language`.
+
+Safety: every update runs through one Durable Object (`Gate`) one at a time, and repeated `update_id`s are ignored.
+A request is marked `submitting` before the API call, so it can't be filed twice. If KBTT's answer can't be read
+(timeout or non-JSON reply), the request becomes **Outcome unknown**: check the KBTT portal, then tap
+**Already filed** or **Retry anyway**. Check-ins still open after the filing window (arrival day + 1) expire automatically.
 
 Lookup lists (nationalities, provinces, wards, reasons, document types, residence types) are
 saved in `bot/src/data/`; refresh with the probe's `?step=lookups` route and

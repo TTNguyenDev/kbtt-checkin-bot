@@ -14,7 +14,12 @@ export class Tg {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
-    });
+      signal: AbortSignal.timeout(10_000),
+    }).catch((e) => e as Error);
+    if (res instanceof Error) {
+      console.log(`telegram ${method} failed: ${res.message}`);
+      return { ok: false, description: res.message };
+    }
     const json: any = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
     if (!json.ok) console.log(`telegram ${method} failed: ${json.description}`);
     return json;

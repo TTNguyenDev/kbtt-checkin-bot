@@ -1,6 +1,6 @@
 // Phase 0 probe: can a Cloudflare Worker reach the KBTT *demo* API?
-// Demo environment only — the base URL is hard-coded and there is no way to
-// point this Worker at the production API.
+// Demo environment only: every call goes to the hard-coded demo base URL.
+// (A temporary production login-only check was removed once it had confirmed the account works.)
 
 const DEMO_BASE = "https://api-kbtt.ai-vlab.com";
 
@@ -163,56 +163,6 @@ async function runProbe(env: Env, req: Request) {
   };
 }
 
-// PRODUCTION login-only check. Calls exactly two endpoints: API 1 (get token) and API 3 (revoke).
-// No declaration, check-in or checkout endpoint is reachable from this function.
-const PROD_BASE = "https://api-tbltkbtt.bocongan.gov.vn";
-
-async function runProdLogin(env: Env & { PROD_USER?: string; PROD_PASS?: string }) {
-  if (!env.PROD_USER || !env.PROD_PASS) {
-    return { target: PROD_BASE, error: "PROD_USER / PROD_PASS secrets are not set" };
-  }
-  const checks: CheckResult[] = [];
-  const body = new URLSearchParams({ username: env.PROD_USER, password: env.PROD_PASS, "grant-type": "api_cslt" });
-  const login = await check(
-    "PROD API 1 get token",
-    PROD_BASE + "/authorization-service/oauth/token",
-    { method: "POST", headers: { Authorization: BASIC_TOKEN, "Content-Type": "application/x-www-form-urlencoded" }, body },
-    "default",
-  );
-  checks.push(login.result);
-  const d = login.json?.data;
-  let account: Record<string, unknown> | undefined;
-  if (String(login.json?.code) === "200" && d?.AccessToken) {
-    account = {
-      authorities: d.Authorities,
-      canSubmitViaApi: Array.isArray(d.Authorities) && d.Authorities.includes("kbtt:create-3th"),
-      accountType: d.LoaiTK,
-      csltId: d.CsltId,
-      isMainSite: d.IsCsltChinh,
-      provinceCode: d.MaTTCuaCslt,
-      wardCode: d.MaPxCuaCslt,
-      tokenExpiresAt: d.Exp ? new Date(Number(d.Exp) * 1000).toISOString() : undefined,
-      actionRequired: d.ActionRequired,
-    };
-    checks.push(
-      (
-        await check(
-          "PROD API 3 revoke token",
-          `${PROD_BASE}/authorization-service/oauth/revoke?access_token=${encodeURIComponent(d.AccessToken)}`,
-          { method: "DELETE", headers: { Authorization: BASIC_C06 } },
-          "default",
-        )
-      ).result,
-    );
-  }
-  return {
-    target: PROD_BASE,
-    loginOk: !!account,
-    loginMessage: login.json?.message,
-    account,
-    checks,
-  };
-}
 
 // Vietnam time (UTC+7) formatted as YYYY-MM-DD HH:mm:ss
 function vnTime(offsetMs = 0): string {
@@ -328,11 +278,6 @@ export default {
       return new Response("Not found", { status: 404 });
     }
     const step = url.searchParams.get("step");
-    if (step === "prod-login") {
-      return new Response(JSON.stringify(await runProdLogin(env), null, 2), {
-        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-      });
-    }
     if (step === "lookups") {
       // All public lookup lists from the API doc (APIs 6–11). Wards are fetched for every province.
       const get = async (path: string) => {

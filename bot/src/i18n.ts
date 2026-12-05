@@ -15,9 +15,11 @@ const en = {
   "help.owner":
     "<b>Owner commands</b>\n" +
     "/invite &lt;room&gt; — create an invite link for a guest\n" +
+    "/invites — active invite links (revoke)\n" +
     "/checkin [room] — register a guest yourself\n" +
     "/pending — requests waiting for you\n" +
-    "/active — guests currently registered\n" +
+    "/active — guests currently registered (check out one by one)\n" +
+    "/checkout — same as /active\n" +
     "/reject &lt;id&gt; — reject a pending request\n" +
     "/language — change language\n" +
     "/whoami — show your chat id\n\n" +
@@ -61,11 +63,11 @@ const en = {
     "What is the <b>nationality</b>? Type the country name or the 3-letter code on the passport (e.g. <i>United States</i>, <i>USA</i>, <i>Germany</i>).",
   "prompt.passport": "What is the <b>passport number</b>?",
   "prompt.sex": "<b>Sex</b> as shown on the passport:",
-  "prompt.dob": "<b>Date of birth</b>? (DD/MM/YYYY)",
+  "prompt.dob": "<b>Date of birth</b>? (DD/MM/YYYY — day first, e.g. 25/12/1990)",
   "prompt.inDay": "When did you <b>check in</b>?",
   "prompt.inTime": "What <b>time</b> did you arrive? (24-hour HH:MM, e.g. 14:30) — or tap <b>Now</b>.",
-  "prompt.outDate": "When do you plan to <b>check out</b>? (DD/MM/YYYY)",
-  "prompt.visa": "Until when is the <b>visa / permitted stay</b> valid? (DD/MM/YYYY — the expiry date on the visa or entry stamp)",
+  "prompt.outDate": "When do you plan to <b>check out</b>? (DD/MM/YYYY — day first)",
+  "prompt.visa": "Until when is the <b>visa / permitted stay</b> valid? (DD/MM/YYYY, day first — the expiry date on the visa or entry stamp)",
   "prompt.room": "What is the <b>room number</b>?",
 
   "btn.male": "Male",
@@ -158,6 +160,35 @@ const en = {
   "err.missing": "Some details are missing. Please start over.",
   "err.day": "Please tap Today or Yesterday.",
 
+  "status.submitting": "⏳ Submitting to KBTT…",
+  "status.unknown": "❓ Outcome unknown",
+  "status.needs_fix": "↩️ Sent back to the guest for fixing — waiting for their corrected version",
+  "status.expired": "⌛ Expired — the filing window (arrival day + 1) has closed",
+  "req.inProgress": "Already being submitted, please wait.",
+  "req.unknownHelp":
+    "I couldn't read KBTT's answer, so this <b>may or may not</b> have been filed. Check the KBTT portal first. " +
+    "If it is there, tap <b>Already filed</b>; otherwise <b>Retry anyway</b>.",
+  "req.checkoutNote": "ℹ️ KBTT records the check-out at the moment you approve.",
+  "req.visaWarn": "⚠️ The visa expires before the planned check-out.",
+  "btn.markFiled": "✅ Already filed in KBTT",
+  "btn.retryAnyway": "🔁 Retry anyway",
+  "btn.yesCheckout": "✅ Yes, check out now",
+  "btn.everyone": "🚪 Everyone",
+  "btn.revoke": "🗑 Revoke",
+  "oc.confirm": "Check out <b>{name}</b> now? This is sent to KBTT immediately and recorded as of now.",
+  "checkout.pick": "Who is leaving now?\n{names}\n\nTap a name, or <b>Everyone</b>.",
+  "fix.notAllowed": "This request was already handled by your host, so it can't be changed anymore. Please contact your host.",
+  "expired.guest":
+    "⌛ The registration for {name} could not be submitted in time (it must be filed by the end of the day after arrival). Please contact your host.",
+  "day.stale": "The date changed since those buttons were shown. Please pick again:",
+  "reject.cannot": "Request #{id} can't be rejected now (already submitted, rejected or in progress).",
+  "remind.closing": "⚠️ <b>window closes tonight</b>",
+  "invites.none": "No active invite links.",
+  "invites.item": "🔗 Room <b>{room}</b> — created {at}, {state}, {count}/{max} guests",
+  "invites.unused": "not opened yet",
+  "invites.opened": "opened",
+  "invites.revoked": "🗑 Invite for room <b>{room}</b> revoked.",
+  "cmd.invites": "Active invite links (revoke)",
   "cmd.checkin": "Register a guest",
   "cmd.checkout": "Tell your host you're leaving early",
   "cmd.cancel": "Cancel the current form",
@@ -183,9 +214,11 @@ const vi: Record<Key, string> = {
   "help.owner":
     "<b>Lệnh dành cho chủ nhà</b>\n" +
     "/invite &lt;phòng&gt; — tạo link mời cho khách\n" +
+    "/invites — link mời đang hiệu lực (thu hồi)\n" +
     "/checkin [phòng] — tự khai báo cho khách\n" +
     "/pending — yêu cầu đang chờ duyệt\n" +
-    "/active — khách đang tạm trú\n" +
+    "/active — khách đang tạm trú (trả phòng từng người)\n" +
+    "/checkout — giống /active\n" +
     "/reject &lt;mã&gt; — từ chối một yêu cầu\n" +
     "/language — đổi ngôn ngữ\n" +
     "/whoami — xem chat id của bạn\n\n" +
@@ -325,6 +358,35 @@ const vi: Record<Key, string> = {
   "err.missing": "Thiếu một số thông tin. Vui lòng làm lại từ đầu.",
   "err.day": "Vui lòng bấm Hôm nay hoặc Hôm qua.",
 
+  "status.submitting": "⏳ Đang gửi lên KBTT…",
+  "status.unknown": "❓ Chưa rõ kết quả",
+  "status.needs_fix": "↩️ Đã gửi lại cho khách sửa — đang chờ khách gửi bản sửa",
+  "status.expired": "⌛ Hết hạn — đã quá thời hạn khai báo (ngày đến + 1 ngày)",
+  "req.inProgress": "Đang gửi, vui lòng chờ.",
+  "req.unknownHelp":
+    "Không đọc được phản hồi của KBTT, nên yêu cầu này <b>có thể đã hoặc chưa</b> được ghi nhận. Hãy kiểm tra trên cổng KBTT trước. " +
+    "Nếu đã có, bấm <b>Đã có trên KBTT</b>; nếu chưa, bấm <b>Vẫn gửi lại</b>.",
+  "req.checkoutNote": "ℹ️ KBTT ghi nhận giờ trả phòng tại thời điểm bạn duyệt.",
+  "req.visaWarn": "⚠️ Thị thực hết hạn trước ngày dự kiến trả phòng.",
+  "btn.markFiled": "✅ Đã có trên KBTT",
+  "btn.retryAnyway": "🔁 Vẫn gửi lại",
+  "btn.yesCheckout": "✅ Trả phòng ngay",
+  "btn.everyone": "🚪 Tất cả",
+  "btn.revoke": "🗑 Thu hồi",
+  "oc.confirm": "Trả phòng cho <b>{name}</b> ngay bây giờ? Thông tin được gửi lên KBTT ngay và ghi nhận tại thời điểm này.",
+  "checkout.pick": "Ai trả phòng bây giờ?\n{names}\n\nBấm vào tên, hoặc <b>Tất cả</b>.",
+  "fix.notAllowed": "Yêu cầu này đã được chủ nhà xử lý nên không thể sửa nữa. Vui lòng liên hệ chủ nhà.",
+  "expired.guest":
+    "⌛ Không thể khai báo tạm trú cho {name} đúng hạn (phải khai báo trước hết ngày hôm sau ngày đến). Vui lòng liên hệ chủ nhà.",
+  "day.stale": "Ngày đã thay đổi kể từ khi các nút được hiển thị. Vui lòng chọn lại:",
+  "reject.cannot": "Không thể từ chối yêu cầu #{id} lúc này (đã gửi, đã từ chối hoặc đang gửi).",
+  "remind.closing": "⚠️ <b>hết hạn khai báo tối nay</b>",
+  "invites.none": "Không có link mời nào đang hiệu lực.",
+  "invites.item": "🔗 Phòng <b>{room}</b> — tạo lúc {at}, {state}, {count}/{max} khách",
+  "invites.unused": "chưa mở",
+  "invites.opened": "đã mở",
+  "invites.revoked": "🗑 Đã thu hồi link mời phòng <b>{room}</b>.",
+  "cmd.invites": "Link mời đang hiệu lực (thu hồi)",
   "cmd.checkin": "Khai báo một khách",
   "cmd.checkout": "Báo chủ nhà trả phòng sớm",
   "cmd.cancel": "Hủy biểu mẫu đang điền",

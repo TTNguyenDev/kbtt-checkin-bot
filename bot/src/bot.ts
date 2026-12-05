@@ -1,4 +1,4 @@
-import type { Env, Guest, Invite, Nationality, Person, Req, Session, Stay, Step } from "./types";
+import type { Env, Guest, Invite, Nationality, Person, Req, ReqStatus, Session, Stay, Step } from "./types";
 import { Tg, esc, type Kb } from "./telegram";
 import { Store } from "./store";
 import { Kbtt } from "./kbtt";
@@ -8,8 +8,10 @@ import { isLang, langFromCode, t, type Key, type Lang } from "./i18n";
 import * as v from "./validate";
 
 const SESSION_TTL = 2 * 86400;
-const PENDING_TTL = 3 * 86400;
+const REQ_TTL = 7 * 86400; // check-ins expire earlier via the cron (filing window); this only bounds checkouts
 const DONE_TTL = 7 * 86400; // personal data is deleted 7 days after it's no longer needed
+const LANG_TTL = 180 * 86400;
+const STALE_SUBMIT_MS = 2 * 60_000; // a "submitting" request older than this was interrupted
 const INVITE_TTL = 2 * 86400;
 const MAX_PER_INVITE = 6;
 /** API 4 is for foreigners only; Vietnamese citizens go through API 5 (not supported yet). */
@@ -17,6 +19,13 @@ const VIETNAMESE = new Set(["VNM", "VN"]);
 
 const ORDER: Step[] = ["name", "nat", "passport", "sex", "dob", "inDay", "inTime", "outDate", "visa", "room", "confirm"];
 const EDITABLE: Step[] = ["name", "nat", "passport", "sex", "dob", "inDay", "outDate", "visa", "room"];
+
+/** Statuses the owner can still act on. */
+const OPEN: ReqStatus[] = ["pending", "submitting", "failed", "unknown", "needs_fix"];
+const FINAL: ReqStatus[] = ["submitted", "rejected", "expired"];
+
+/** "B12345678" -> "B1•••••78" for messages that stay in chat history. */
+const mask = (p?: string) => (!p ? "" : p.length <= 4 ? "••••" : `${p.slice(0, 2)}${"•".repeat(p.length - 4)}${p.slice(-2)}`);
 
 const randId = (n: number) => {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -49,14 +58,16 @@ export class Bot {
     const k = String(chatId);
     const cached = this.langs.get(k);
     if (cached) return cached;
-    const saved = await this.env.KV.get(`lang:${k}`);
+    const saved = await this.env.KV.get(`lang:${await this.store.hid(k)}`);
     const l = saved && isLang(saved) ? saved : langFromCode(telegramCode);
     this.langs.set(k, l);
     return l;
   }
   private async setLang(chatId: number, l: Lang) {
     this.langs.set(String(chatId), l);
-    await this.env.KV.put(`lang:${chatId}`, l);
+    const key = `lang:${await this.store.hid(chatId)}`;
+    if ((await this.env.KV.get(key)) === l) return; // avoid needless KV writes
+    await this.env.KV.put(key, l, { expirationTtl: LANG_TTL });
   }
   /** Send a translated message to a chat in that chat's language. */
   private async say(chatId: number | string, key: Key, params: Record<string, string | number> = {}, kb?: Kb) {
@@ -67,21 +78,20 @@ export class Bot {
   }
 
   // ---------- storage helpers ----------
-  getSess(chatId: number) {
-    return this.store.get<Session>(`sess:${chatId}`);
+  async getSess(chatId: number) {
+    return this.store.get<Session>(`sess:${await this.store.hid(chatId)}`);
   }
-  saveSess(chatId: number, s: Session) {
-    return this.store.put(`sess:${chatId}`, s, { ttl: SESSION_TTL });
+  async saveSess(chatId: number, s: Session) {
+    return this.store.put(`sess:${await this.store.hid(chatId)}`, s, { ttl: SESSION_TTL });
   }
-  dropSess(chatId: number) {
-    return this.store.del(`sess:${chatId}`);
+  async dropSess(chatId: number) {
+    return this.store.del(`sess:${await this.store.hid(chatId)}`);
   }
   getReq(id: string) {
     return this.store.get<Req>(`req:${id}`);
   }
   saveReq(r: Req) {
-    const ttl = r.status === "pending" || r.status === "failed" ? PENDING_TTL : DONE_TTL;
-    return this.store.put(`req:${r.id}`, r, { ttl });
+    return this.store.put(`req:${r.id}`, r, { ttl: FINAL.includes(r.status) ? DONE_TTL : REQ_TTL });
   }
   getInvite(code: string) {
     return this.store.get<Invite>(`invite:${code}`);
@@ -89,8 +99,15 @@ export class Bot {
   saveInvite(code: string, inv: Invite) {
     return this.store.put(`invite:${code}`, inv, { expiration: Math.floor(inv.createdAt / 1000) + INVITE_TTL });
   }
-  staysFor(chatId: number) {
-    return this.store.list<Stay>(`stay:${chatId}:`);
+  async staysFor(chatId: number) {
+    return (await this.store.list<Stay>(`stay:${await this.store.hid(chatId)}:`)).map((s) => s.value);
+  }
+  /** Stay id: keyed hash of nationality + passport. */
+  pid(p: Pick<Person, "quocTich" | "soHoChieu">) {
+    return this.store.hid(`${p.quocTich}:${p.soHoChieu}`);
+  }
+  private lastInviteKey(chatId: number) {
+    return this.store.hid(chatId).then((h) => `lastinvite:${h}`);
   }
 
   // ---------- entry point ----------
@@ -131,6 +148,8 @@ export class Bot {
 
     if (this.isOwner(chatId)) {
       if (cmd === "/invite") return this.cmdInvite(chatId, arg);
+      if (cmd === "/invites") return this.cmdInvites(chatId);
+      if (cmd === "/checkout") return this.cmdActive(chatId); // owner picks the guest from the active list
       if (cmd === "/pending") return this.cmdPending(chatId);
       if (cmd === "/active") return this.cmdActive(chatId);
       if (cmd === "/reject") return this.cmdReject(chatId, arg);
@@ -161,6 +180,24 @@ export class Bot {
     await this.say(chatId, "invite.created", { room: esc(room.value), max: MAX_PER_INVITE, link });
   }
 
+  private async cmdInvites(chatId: number) {
+    const l = await this.lang(chatId);
+    const invites = (await this.store.list<Invite>("invite:")).sort((a, b) => a.value.createdAt - b.value.createdAt);
+    if (!invites.length) return void (await this.say(chatId, "invites.none"));
+    for (const { key, value: inv } of invites) {
+      const code = key.slice("invite:".length);
+      await this.tg.send(
+        chatId,
+        t(l, "invites.item", {
+          room: esc(inv.room), count: inv.count, max: MAX_PER_INVITE,
+          state: t(l, inv.chatId ? "invites.opened" : "invites.unused"),
+          at: pretty(new Date(inv.createdAt + 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ") + ":00", l),
+        }),
+        [[{ text: t(l, "btn.revoke"), callback_data: `iv:${code}` }]],
+      );
+    }
+  }
+
   private async botName(): Promise<string> {
     const cached = await this.env.KV.get("botname");
     if (cached) return cached;
@@ -171,7 +208,7 @@ export class Bot {
   }
 
   private async cmdPending(chatId: number) {
-    const reqs = (await this.store.list<Req>("req:")).map((r) => r.value).filter((r) => r.status === "pending" || r.status === "failed");
+    const reqs = (await this.store.list<Req>("req:")).map((r) => r.value).filter((r) => OPEN.includes(r.status));
     if (!reqs.length) return void (await this.say(chatId, "pending.none"));
     reqs.sort((a, b) => a.createdAt - b.createdAt);
     const l = await this.lang(chatId);
@@ -179,27 +216,19 @@ export class Bot {
   }
 
   private async cmdActive(chatId: number) {
-    const stays = (await this.store.list<Stay>("stay:")).map((s) => s.value);
+    const stays = (await this.store.list<Stay>("stay:")).map((s) => s.value).filter((s) => s.chatHid && s.pid);
     if (!stays.length) return void (await this.say(chatId, "active.none"));
     stays.sort((a, b) => a.guest.soPhong.localeCompare(b.guest.soPhong));
     const l = await this.lang(chatId);
     for (const s of stays.slice(0, 20)) {
-      const g = s.guest;
-      await this.tg.send(
-        chatId,
-        t(l, "active.item", {
-          room: esc(g.soPhong), name: esc(g.hoTen), qt: esc(g.quocTich), passport: esc(g.soHoChieu),
-          in: pretty(g.ngayDenCsltStr), out: pretty(g.ngayDiDuKienStr),
-        }),
-        [[{ text: t(l, "btn.checkoutNow"), callback_data: `oc:${s.chatId}:${g.soHoChieu}` }]],
-      );
+      await this.tg.send(chatId, this.renderStay(s, l), [[{ text: t(l, "btn.checkoutNow"), callback_data: `oc:${s.chatHid}:${s.pid}` }]]);
     }
   }
 
   private async cmdReject(chatId: number, id: string) {
-    const r = id ? await this.getReq(id.toUpperCase()) : null;
+    const r = id ? await this.getReq(id.toUpperCase().replace(/^#/, "")) : null;
     if (!r) return void (await this.say(chatId, "reject.usage"));
-    await this.reject(r);
+    if (!(await this.reject(r))) return void (await this.say(chatId, "reject.cannot", { id: r.id }));
     await this.say(chatId, "reject.done", { id: r.id });
   }
 
@@ -216,15 +245,15 @@ export class Bot {
     await this.beginCheckin(chatId, code, inv.room);
   }
 
-  private async beginCheckin(chatId: number, invite: string, room: string) {
-    const sess: Session = { flow: "checkin", step: "name", data: {}, invite, room };
+  private async beginCheckin(chatId: number, invite: string, room: string, reqId?: string) {
+    const sess: Session = { flow: "checkin", step: "name", data: {}, invite, room, ...(reqId ? { reqId } : {}) };
     await this.saveSess(chatId, sess);
     await this.ask(chatId, sess);
   }
 
   private async cmdCheckin(chatId: number) {
     const sess = await this.getSess(chatId);
-    for (const code of [sess?.invite, await this.env.KV.get(`lastinvite:${chatId}`)]) {
+    for (const code of [sess?.invite, await this.env.KV.get(await this.lastInviteKey(chatId))]) {
       if (!code) continue;
       const inv = await this.getInvite(code);
       if (inv && inv.chatId === chatId && inv.count < MAX_PER_INVITE) return this.beginCheckin(chatId, code, inv.room);
@@ -236,11 +265,18 @@ export class Bot {
     const stays = await this.staysFor(chatId);
     if (!stays.length) return void (await this.say(chatId, "checkout.none"));
     const l = await this.lang(chatId);
-    const names = stays.map((s) => `• ${esc(s.value.guest.hoTen)} (${t(l, "checkout.room")} ${esc(s.value.guest.soPhong)})`).join("\n");
-    await this.tg.send(chatId, t(l, "checkout.confirm", { names }), [
-      [{ text: t(l, "btn.yesLeaving"), callback_data: "co:yes" }],
-      [{ text: t(l, "btn.no"), callback_data: "co:no" }],
-    ]);
+    const line = (s: Stay) => `• ${esc(s.guest.hoTen)} (${t(l, "checkout.room")} ${esc(s.guest.soPhong)})`;
+    if (stays.length === 1) {
+      return void (await this.tg.send(chatId, t(l, "checkout.confirm", { names: line(stays[0]) }), [
+        [{ text: t(l, "btn.yesLeaving"), callback_data: `co:${stays[0].pid}` }],
+        [{ text: t(l, "btn.no"), callback_data: "co:no" }],
+      ]));
+    }
+    // Several guests in this chat: let them pick who is leaving.
+    const kb: Kb = stays.map((s) => [{ text: `🚪 ${s.guest.hoTen} (${s.guest.soPhong})`, callback_data: `co:${s.pid}` }]);
+    kb.push([{ text: t(l, "btn.everyone"), callback_data: "co:all" }]);
+    kb.push([{ text: t(l, "btn.no"), callback_data: "co:no" }]);
+    await this.tg.send(chatId, t(l, "checkout.pick", { names: stays.map(line).join("\n") }), kb);
   }
 
   // ---------- check-in conversation ----------
@@ -266,8 +302,8 @@ export class Bot {
     if (sess.step === "sex") kb = [[{ text: t(l, "btn.male"), callback_data: "sx:M" }, { text: t(l, "btn.female"), callback_data: "sx:F" }]];
     if (sess.step === "inDay") {
       kb = [[
-        { text: t(l, "btn.today", { d: pretty(vnDateStr(0, now)) }), callback_data: "day:0" },
-        { text: t(l, "btn.yesterday", { d: pretty(vnDateStr(-1, now)) }), callback_data: "day:1" },
+        { text: t(l, "btn.today", { d: pretty(vnDateStr(0, now), l) }), callback_data: `day:${vnDateStr(0, now)}` },
+        { text: t(l, "btn.yesterday", { d: pretty(vnDateStr(-1, now), l) }), callback_data: `day:${vnDateStr(-1, now)}` },
       ]];
     }
     if (sess.step === "inTime") kb = [[{ text: t(l, "btn.now"), callback_data: "now" }]];
@@ -324,7 +360,10 @@ export class Bot {
         break;
       }
       case "inTime": {
-        if (["now", "bây giờ"].includes(text.toLowerCase())) return this.setCheckin(chatId, sess, vnDateTimeStr(now));
+        if (["now", "bây giờ"].includes(text.toLowerCase())) {
+          if (d.inDay && d.inDay !== vnDateStr(0, now)) return void (await this.say(chatId, "yesterdayTypeTime"));
+          return this.setCheckin(chatId, sess, vnDateTimeStr(now));
+        }
         const r = v.parseTime(text);
         if (!r.ok) return void (await fail(r.error));
         return this.setCheckin(chatId, sess, `${d.inDay ?? vnDateStr(0, now)} ${r.value}`);
@@ -364,11 +403,13 @@ export class Bot {
   }
 
   private async setCheckin(chatId: number, sess: Session, dt: string) {
-    const c = v.checkCheckin(dt, this.now());
+    const now = this.now();
+    const c = v.checkCheckin(dt, now);
     if (!c.ok) return void (await this.tg.send(chatId, `⚠️ ${t(await this.lang(chatId), c.error)}`));
-    sess.data.ngayDenCsltStr = c.value;
+    // A few minutes ahead (clock skew) is accepted but never sent to the API as a future time.
+    sess.data.ngayDenCsltStr = vnToEpoch(c.value) > now ? vnDateTimeStr(now) : c.value;
     // A changed check-in can invalidate the check-out date.
-    if (sess.data.ngayDiDuKienStr && sess.data.ngayDiDuKienStr < c.value) {
+    if (sess.data.ngayDiDuKienStr && sess.data.ngayDiDuKienStr < sess.data.ngayDenCsltStr) {
       delete sess.data.ngayDiDuKienStr;
       if (sess.editing) {
         sess.step = "outDate";
@@ -389,37 +430,68 @@ export class Bot {
     return rows;
   }
 
-  renderGuest(g: Partial<Guest>, l: Lang): string {
+  /** Guest details. `redact` hides the passport number and birth date (for cards that stay in chat history). */
+  renderGuest(g: Partial<Guest>, l: Lang, redact = false): string {
     const sex = g.gioiTinh === "M" ? t(l, "btn.male") : g.gioiTinh === "F" ? t(l, "btn.female") : "—";
-    return [
+    const lines = [
       `${t(l, "label.name")}: <b>${esc(g.hoTen)}</b>`,
       `${t(l, "label.nat")}: ${esc(g.quocTichName)} (${esc(g.quocTich)})`,
-      `${t(l, "label.passport")}: <code>${esc(g.soHoChieu)}</code>`,
+      `${t(l, "label.passport")}: <code>${esc(redact ? mask(g.soHoChieu) : g.soHoChieu)}</code>`,
       `${t(l, "label.sex")}: ${sex}`,
-      `${t(l, "label.dob")}: ${pretty(g.ngayThangNamSinhStr)}`,
-      `${t(l, "label.in")}: ${pretty(g.ngayDenCsltStr)}`,
-      `${t(l, "label.out")}: ${pretty(g.ngayDiDuKienStr)}`,
-      `${t(l, "label.visa")}: ${pretty(g.thoiHanTamTruStr)}`,
+      ...(redact ? [] : [`${t(l, "label.dob")}: ${pretty(g.ngayThangNamSinhStr, l)}`]),
+      `${t(l, "label.in")}: ${pretty(g.ngayDenCsltStr, l)}`,
+      `${t(l, "label.out")}: ${pretty(g.ngayDiDuKienStr, l)}`,
+      ...(redact ? [] : [`${t(l, "label.visa")}: ${pretty(g.thoiHanTamTruStr, l)}`]),
       `${t(l, "label.room")}: ${esc(g.soPhong)}`,
-    ].join("\n");
+    ];
+    return lines.join("\n");
+  }
+
+  renderStay(s: Stay, l: Lang): string {
+    const g = s.guest;
+    return t(l, "active.item", {
+      room: esc(g.soPhong), name: esc(g.hoTen), qt: esc(g.quocTich), passport: esc(g.soHoChieu),
+      in: pretty(g.ngayDenCsltStr, l), out: pretty(g.ngayDiDuKienStr, l),
+    });
   }
 
   renderReq(r: Req, l: Lang): string {
-    const head =
-      r.type === "checkin"
-        ? `${t(l, "req.checkinTitle", { id: r.id })}\n\n${this.renderGuest(r.guest!, l)}`
-        : `${t(l, "req.checkoutTitle", { id: r.id })}\n\n` +
-          r.people!.map((p) => `• ${esc(p.hoTen)} — ${esc(p.quocTich)} <code>${esc(p.soHoChieu)}</code>, ${t(l, "checkout.room")} ${esc(p.soPhong)}`).join("\n");
-    const err = r.lastError ? `\n\n${t(l, "req.apiSaid", { msg: esc(r.lastError) })}` : "";
-    return `${head}\n\n${t(l, `status.${r.status}` as Key)}${err}`;
+    const redact = FINAL.includes(r.status);
+    let head: string;
+    if (r.type === "checkin") {
+      const g = r.guest!;
+      const warn = !redact && g.thoiHanTamTruStr && g.ngayDiDuKienStr && g.thoiHanTamTruStr < g.ngayDiDuKienStr ? `\n\n${t(l, "req.visaWarn")}` : "";
+      head = `${t(l, "req.checkinTitle", { id: r.id })}\n\n${this.renderGuest(g, l, redact)}${warn}`;
+    } else {
+      const people = r.people!.map(
+        (p) => `• ${esc(p.hoTen)} — ${esc(p.quocTich)} <code>${esc(redact ? mask(p.soHoChieu) : p.soHoChieu)}</code>, ${t(l, "checkout.room")} ${esc(p.soPhong)}`,
+      );
+      const note = redact ? "" : `\n\n${t(l, "req.checkoutNote")}`;
+      head = `${t(l, "req.checkoutTitle", { id: r.id })}\n\n${people.join("\n")}${note}`;
+    }
+    let tail = "";
+    if (r.lastError && r.status !== "submitted") tail += `\n\n${t(l, "req.apiSaid", { msg: esc(r.lastError) })}`;
+    if (r.apiMessage && r.status === "submitted") tail += `\n\n${t(l, "req.apiSaid", { msg: esc(r.apiMessage) })}`;
+    if (r.status === "unknown") tail += `\n\n${t(l, "req.unknownHelp")}`;
+    return `${head}\n\n${t(l, `status.${r.status}` as Key)}${tail}`;
   }
 
   ownerKb(r: Req, l: Lang): Kb | undefined {
-    if (r.status !== "pending" && r.status !== "failed") return undefined;
-    const first = r.status === "pending" ? t(l, "btn.approve") : t(l, "btn.retry");
-    const rows: Kb = [[{ text: first, callback_data: `ap:${r.id}` }, { text: t(l, "btn.reject"), callback_data: `rj:${r.id}` }]];
-    if (r.type === "checkin") rows.push([{ text: t(l, "btn.fix"), callback_data: `fx:${r.id}` }]);
-    return rows;
+    const ap = (text: Key) => ({ text: t(l, text), callback_data: `ap:${r.id}` });
+    const rj = { text: t(l, "btn.reject"), callback_data: `rj:${r.id}` };
+    const fx = r.type === "checkin" ? [[{ text: t(l, "btn.fix"), callback_data: `fx:${r.id}` }]] : [];
+    switch (r.status) {
+      case "pending":
+        return [[ap("btn.approve"), rj], ...fx];
+      case "failed":
+        return [[ap("btn.retry"), rj], ...fx];
+      case "unknown":
+        return [[{ text: t(l, "btn.markFiled"), callback_data: `mf:${r.id}` }], [ap("btn.retryAnyway"), rj]];
+      case "needs_fix":
+        return [[rj]];
+      default:
+        return undefined;
+    }
   }
 
   /** Send a request card to the owner in the owner's language. */
@@ -447,16 +519,31 @@ export class Bot {
     }
 
     // Owner buttons
-    if (["ap", "rj", "fx", "oc"].includes(kind)) {
+    if (["ap", "rj", "fx", "mf", "oc", "oy", "on", "iv"].includes(kind)) {
       if (!this.isOwner(cq.from?.id)) return void (await this.tg.answer(cq.id, t(l, "onlyHost")));
-      await this.tg.answer(cq.id);
-      if (kind === "oc") return this.ownerCheckout(chatId, msgId, Number(a), b);
+      if (kind === "oc" || kind === "oy" || kind === "on") {
+        await this.tg.answer(cq.id);
+        return this.ownerCheckout(kind, chatId, msgId, a, b);
+      }
+      if (kind === "iv") {
+        await this.tg.answer(cq.id);
+        const inv = await this.getInvite(a);
+        await this.store.del(`invite:${a}`);
+        if (msgId) await this.tg.edit(chatId, msgId, t(l, "invites.revoked", { room: esc(inv?.room ?? "?") }));
+        return;
+      }
       const r = await this.getReq(a);
-      if (!r) return void (msgId && (await this.tg.edit(chatId, msgId, t(l, "req.expired"))));
+      if (!r) {
+        await this.tg.answer(cq.id);
+        return void (msgId && (await this.tg.edit(chatId, msgId, t(l, "req.expired"))));
+      }
+      if (r.status === "submitting" && !this.isStale(r)) return void (await this.tg.answer(cq.id, t(l, "req.inProgress")));
+      await this.tg.answer(cq.id);
       if (kind === "ap") return this.approve(r, chatId, msgId);
+      if (kind === "mf") return this.markFiled(r, chatId, msgId);
       if (kind === "rj") {
         await this.reject(r);
-        if (msgId) await this.tg.edit(chatId, msgId, this.renderReq(r, l));
+        if (msgId) await this.tg.edit(chatId, msgId, this.renderReq(r, l), this.ownerKb(r, l));
         return;
       }
       if (kind === "fx") return this.sendBackToGuest(r, chatId, msgId);
@@ -466,8 +553,8 @@ export class Bot {
     // Guest buttons
     if (kind === "co") {
       await this.tg.answer(cq.id);
-      if (a !== "yes") return void (msgId && (await this.tg.edit(chatId, msgId, t(l, "nothingSent"))));
-      return this.requestCheckout(chatId, msgId);
+      if (!a || a === "no") return void (msgId && (await this.tg.edit(chatId, msgId, t(l, "nothingSent"))));
+      return this.requestCheckout(chatId, a, msgId);
     }
 
     const sess = await this.getSess(chatId);
@@ -490,8 +577,14 @@ export class Bot {
       return this.advance(chatId, sess);
     }
     if (kind === "day" && sess.step === "inDay") {
-      d.inDay = vnDateStr(a === "1" ? -1 : 0, this.now());
-      if (msgId) await this.tg.edit(chatId, msgId, t(l, "day.selected", { d: pretty(d.inDay) }));
+      // The button carries the date it showed; if midnight passed since, ask again instead of guessing.
+      const now = this.now();
+      if (a !== vnDateStr(0, now) && a !== vnDateStr(-1, now)) {
+        if (msgId) await this.tg.edit(chatId, msgId, t(l, "day.stale"));
+        return this.ask(chatId, sess);
+      }
+      d.inDay = a;
+      if (msgId) await this.tg.edit(chatId, msgId, t(l, "day.selected", { d: pretty(d.inDay, l) }));
       return this.advance(chatId, sess);
     }
     if (kind === "now" && sess.step === "inTime") {
@@ -508,7 +601,7 @@ export class Bot {
       await this.saveSess(chatId, sess);
       return this.ask(chatId, sess);
     }
-    if (kind === "restart") return this.beginCheckin(chatId, sess.invite ?? "", sess.room ?? "");
+    if (kind === "restart") return this.beginCheckin(chatId, sess.invite ?? "", sess.room ?? "", sess.reqId);
     if (kind === "ok" && sess.step === "confirm") return this.submitCheckin(chatId, sess, msgId);
   }
 
@@ -518,7 +611,18 @@ export class Bot {
     if (errors.length) return void (await this.say(chatId, "fixFirst", { list: errors.map((e) => `• ${t(l, e)}`).join("\n") }));
     const { inDay: _drop, ...rest } = sess.data;
     const guest = rest as Guest;
-    const r: Req = { id: sess.reqId ?? randId(6), type: "checkin", chatId, invite: sess.invite, guest, status: "pending", createdAt: this.now() };
+    let id = randId(6);
+    if (sess.reqId) {
+      // A resubmission after "Ask guest to fix" may only replace a request that is still waiting for the fix.
+      const old = await this.getReq(sess.reqId);
+      if (old && old.status !== "needs_fix") {
+        await this.dropSess(chatId);
+        if (msgId) await this.tg.edit(chatId, msgId, this.renderGuest(guest, l));
+        return void (await this.say(chatId, "fix.notAllowed"));
+      }
+      if (old) id = old.id;
+    }
+    const r: Req = { id, type: "checkin", chatId, invite: sess.invite, guest, status: "pending", createdAt: this.now() };
     await this.saveReq(r);
     await this.dropSess(chatId);
     if (sess.invite && !sess.reqId) {
@@ -526,7 +630,7 @@ export class Bot {
       if (inv) {
         inv.count += 1;
         await this.saveInvite(sess.invite, inv);
-        await this.env.KV.put(`lastinvite:${chatId}`, sess.invite, { expirationTtl: INVITE_TTL });
+        await this.env.KV.put(await this.lastInviteKey(chatId), sess.invite, { expirationTtl: INVITE_TTL });
       }
     }
     if (msgId) await this.tg.edit(chatId, msgId, this.renderGuest(guest, l));
@@ -534,13 +638,11 @@ export class Bot {
     await this.notifyOwner(r);
   }
 
-  private async requestCheckout(chatId: number, msgId?: number) {
+  private async requestCheckout(chatId: number, which: string, msgId?: number) {
     const l = await this.lang(chatId);
-    const stays = await this.staysFor(chatId);
+    const stays = (await this.staysFor(chatId)).filter((s) => which === "all" || s.pid === which);
     if (!stays.length) return void (msgId && (await this.tg.edit(chatId, msgId, t(l, "checkout.noneShort"))));
-    const people: Person[] = stays.map(({ value: s }) => ({
-      hoTen: s.guest.hoTen, soHoChieu: s.guest.soHoChieu, quocTich: s.guest.quocTich, soPhong: s.guest.soPhong,
-    }));
+    const people: Person[] = stays.map(({ guest: g }) => ({ hoTen: g.hoTen, soHoChieu: g.soHoChieu, quocTich: g.quocTich, soPhong: g.soPhong }));
     const r: Req = { id: randId(6), type: "checkout", chatId, people, status: "pending", createdAt: this.now() };
     await this.saveReq(r);
     if (msgId) await this.tg.edit(chatId, msgId, t(l, "checkout.sent"));
@@ -548,75 +650,132 @@ export class Bot {
   }
 
   // ---------- owner actions ----------
-  async approve(r: Req, ownerChat: number | string, msgId?: number) {
-    const ol = await this.lang(ownerChat);
-    if (r.status !== "pending" && r.status !== "failed") {
-      if (msgId) await this.tg.edit(ownerChat, msgId, this.renderReq(r, ol));
-      return;
-    }
-    let res;
-    try {
-      if (r.type === "checkin") {
-        const errors = v.validateGuest(r.guest!, this.now());
-        res = errors.length
-          ? { ok: false, code: "local", message: errors.map((e) => t(ol, e)).join("; ") }
-          : await this.kbtt.submitForeigner(r.guest!);
-      } else {
-        res = await this.kbtt.earlyCheckout(r.people!);
-      }
-    } catch (e: any) {
-      res = { ok: false, code: "error", message: String(e?.message ?? e) };
-    }
+  private isStale(r: Req) {
+    return r.status === "submitting" && this.now() - (r.submittingAt ?? 0) > STALE_SUBMIT_MS;
+  }
 
-    if (res.ok) {
-      r.status = "submitted";
-      r.lastError = undefined;
-      await this.saveReq(r);
-      if (r.type === "checkin") {
-        const g = r.guest!;
-        const stay: Stay = { guest: g, chatId: r.chatId, reqId: r.id, submittedAt: this.now() };
-        await this.store.put(`stay:${r.chatId}:${g.soHoChieu}`, stay, {
-          expiration: Math.floor(vnToEpoch(g.ngayDiDuKienStr) / 1000) + DONE_TTL,
-        });
-        await this.say(r.chatId, "registered", { name: esc(g.hoTen) });
-      } else {
-        for (const p of r.people!) await this.store.del(`stay:${r.chatId}:${p.soHoChieu}`);
-        await this.say(r.chatId, "checkout.recorded");
-      }
-    } else {
-      r.status = "failed";
-      r.lastError = res.message;
-      await this.saveReq(r);
-    }
+  /** Show the request card: edit the tapped message, or send a new one. */
+  private async showCard(r: Req, ownerChat: number | string, msgId?: number) {
+    const ol = await this.lang(ownerChat);
     const text = this.renderReq(r, ol);
     if (msgId) await this.tg.edit(ownerChat, msgId, text, this.ownerKb(r, ol));
     else await this.tg.send(ownerChat, text, this.ownerKb(r, ol));
   }
 
-  async reject(r: Req) {
-    if (r.status === "submitted") return;
+  async approve(r: Req, ownerChat: number | string, msgId?: number) {
+    const ol = await this.lang(ownerChat);
+    if (this.isStale(r)) {
+      // The Worker was interrupted mid-call: we don't know whether KBTT got it.
+      r.status = "unknown";
+      r.lastError = "Submission was interrupted";
+      await this.saveReq(r);
+      return this.showCard(r, ownerChat, msgId); // owner checks the portal, then decides
+    }
+    if (!["pending", "failed", "unknown"].includes(r.status)) return this.showCard(r, ownerChat, msgId);
+
+    // Local re-check first: nothing is sent if the data is no longer valid.
+    if (r.type === "checkin") {
+      const errors = v.validateGuest(r.guest!, this.now());
+      if (errors.length) {
+        r.status = "failed";
+        r.lastError = errors.map((e) => t(ol, e)).join("; ");
+        await this.saveReq(r);
+        return this.showCard(r, ownerChat, msgId);
+      }
+    }
+
+    // Mark as in progress BEFORE calling the API, so a second tap or a re-delivered update can't submit again.
+    r.status = "submitting";
+    r.submittingAt = this.now();
+    await this.saveReq(r);
+    if (msgId) await this.tg.edit(ownerChat, msgId, this.renderReq(r, ol));
+
+    let res;
+    try {
+      res = r.type === "checkin" ? await this.kbtt.submitForeigner(r.guest!) : await this.kbtt.earlyCheckout(r.people!);
+    } catch (e: any) {
+      // Thrown before the request was sent (e.g. login failed): a definite failure.
+      res = { ok: false, code: "error", message: String(e?.message ?? e) };
+    }
+    r.submittingAt = undefined;
+    if (res.ok) {
+      r.apiMessage = res.message || undefined;
+      await this.onFiled(r);
+    } else {
+      r.status = res.uncertain ? "unknown" : "failed";
+      r.lastError = res.message;
+      await this.saveReq(r);
+    }
+    await this.showCard(r, ownerChat, msgId);
+  }
+
+  /** The owner confirmed (on the KBTT portal) that an "unknown" submission did go through. */
+  private async markFiled(r: Req, ownerChat: number, msgId?: number) {
+    if (r.status === "unknown") {
+      r.apiMessage = undefined;
+      await this.onFiled(r);
+    }
+    await this.showCard(r, ownerChat, msgId);
+  }
+
+  /** Bookkeeping after KBTT accepted a request. */
+  private async onFiled(r: Req) {
+    r.status = "submitted";
+    r.lastError = undefined;
+    await this.saveReq(r);
+    const chatHid = await this.store.hid(r.chatId);
+    if (r.type === "checkin") {
+      const g = r.guest!;
+      const pid = await this.pid(g);
+      const stay: Stay = { chatHid, pid, guest: g, chatId: r.chatId, reqId: r.id, submittedAt: this.now() };
+      await this.store.put(`stay:${chatHid}:${pid}`, stay, { expiration: Math.floor(vnToEpoch(g.ngayDiDuKienStr) / 1000) + DONE_TTL });
+      await this.say(r.chatId, "registered", { name: esc(g.hoTen) });
+    } else {
+      for (const p of r.people!) await this.store.del(`stay:${chatHid}:${await this.pid(p)}`);
+      await this.say(r.chatId, "checkout.recorded");
+    }
+  }
+
+  /** Returns false if the request can no longer be rejected. */
+  async reject(r: Req): Promise<boolean> {
+    if (!["pending", "failed", "unknown", "needs_fix"].includes(r.status)) return false;
     r.status = "rejected";
     await this.saveReq(r);
     if (r.type === "checkin") await this.say(r.chatId, "rejected.checkin", { name: esc(r.guest?.hoTen) });
     else await this.say(r.chatId, "rejected.checkout");
+    return true;
   }
 
   private async sendBackToGuest(r: Req, ownerChat: number, msgId?: number) {
-    if (r.type !== "checkin" || !r.guest) return;
+    if (r.type !== "checkin" || !r.guest || !["pending", "failed"].includes(r.status)) return this.showCard(r, ownerChat, msgId);
+    r.status = "needs_fix";
+    await this.saveReq(r);
     const sess: Session = { flow: "checkin", step: "confirm", data: { ...r.guest }, editing: true, reqId: r.id, invite: r.invite, room: r.guest.soPhong };
     await this.saveSess(r.chatId, sess);
     const gl = await this.lang(r.chatId);
     await this.tg.send(r.chatId, `${t(gl, "fix.guest")}\n\n${this.renderGuest(r.guest, gl)}`, this.confirmKb(gl));
-    const ol = await this.lang(ownerChat);
-    if (msgId) await this.tg.edit(ownerChat, msgId, `${this.renderReq(r, ol)}\n\n${t(ol, "req.fixSent")}`);
+    await this.showCard(r, ownerChat, msgId);
   }
 
-  private async ownerCheckout(ownerChat: number, msgId: number | undefined, guestChat: number, passport: string) {
-    const stay = await this.store.get<Stay>(`stay:${guestChat}:${passport}`);
-    if (!stay) return void (msgId && (await this.tg.edit(ownerChat, msgId, t(await this.lang(ownerChat), "noLongerRegistered"))));
+  /** "Check out now" from /active: oc = ask to confirm, oy = do it, on = cancel. */
+  private async ownerCheckout(kind: string, ownerChat: number, msgId: number | undefined, chatHid: string, pid: string) {
+    const ol = await this.lang(ownerChat);
+    if (kind === "on") return void (msgId && (await this.tg.edit(ownerChat, msgId, t(ol, "nothingSent"))));
+    const stay = chatHid && pid ? await this.store.get<Stay>(`stay:${chatHid}:${pid}`) : null;
+    if (!stay) return void (msgId && (await this.tg.edit(ownerChat, msgId, t(ol, "noLongerRegistered"))));
     const g = stay.guest;
+    if (kind === "oc") {
+      const kb: Kb = [[
+        { text: t(ol, "btn.yesCheckout"), callback_data: `oy:${chatHid}:${pid}` },
+        { text: t(ol, "btn.no"), callback_data: `on:${chatHid}:${pid}` },
+      ]];
+      const text = `${this.renderStay(stay, ol)}\n\n${t(ol, "oc.confirm", { name: esc(g.hoTen) })}`;
+      if (msgId) await this.tg.edit(ownerChat, msgId, text, kb);
+      else await this.tg.send(ownerChat, text, kb);
+      return;
+    }
     const r: Req = {
-      id: randId(6), type: "checkout", chatId: guestChat, status: "pending", createdAt: this.now(),
+      id: randId(6), type: "checkout", chatId: stay.chatId, status: "pending", createdAt: this.now(),
       people: [{ hoTen: g.hoTen, soHoChieu: g.soHoChieu, quocTich: g.quocTich, soPhong: g.soPhong }],
     };
     await this.saveReq(r);
@@ -624,13 +783,38 @@ export class Bot {
   }
 
   // ---------- cron ----------
+  /** Expire check-ins whose filing window has closed, and remind the owner about everything still open. */
   async remindPending() {
     if (!this.owner) return;
-    const cutoff = this.now() - 3 * 3600_000;
-    const reqs = (await this.store.list<Req>("req:")).map((r) => r.value).filter((r) => (r.status === "pending" || r.status === "failed") && r.createdAt < cutoff);
-    if (!reqs.length) return;
+    const now = this.now();
+    const yesterday = vnDateStr(-1, now);
     const l = await this.lang(this.owner);
-    const lines = reqs.map((r) => `• #${r.id} ${r.type === "checkin" ? esc(r.guest?.hoTen) : t(l, "remind.checkout")} — ${r.status}`).join("\n");
-    await this.say(this.owner, "remind", { n: reqs.length, lines });
+    const open = (await this.store.list<Req>("req:")).map((r) => r.value).filter((r) => OPEN.includes(r.status));
+
+    const remaining: Req[] = [];
+    for (const r of open) {
+      const arrival = r.guest?.ngayDenCsltStr?.slice(0, 10);
+      // "unknown" may already be filed, so it is never expired automatically.
+      if (r.type === "checkin" && arrival && arrival < yesterday && ["pending", "failed", "needs_fix"].includes(r.status)) {
+        r.status = "expired";
+        await this.saveReq(r);
+        await this.say(r.chatId, "expired.guest", { name: esc(r.guest!.hoTen) });
+        await this.tg.send(this.owner, this.renderReq(r, l));
+        continue;
+      }
+      remaining.push(r);
+    }
+
+    const cutoff = now - 3 * 3600_000;
+    const due = remaining.filter((r) => r.createdAt < cutoff || r.guest?.ngayDenCsltStr?.slice(0, 10) === yesterday);
+    if (!due.length) return;
+    const lines = due
+      .map((r) => {
+        const who = r.type === "checkin" ? esc(r.guest?.hoTen) : t(l, "remind.checkout");
+        const closing = r.type === "checkin" && r.guest?.ngayDenCsltStr?.slice(0, 10) === yesterday ? ` ${t(l, "remind.closing")}` : "";
+        return `• #${r.id} ${who} — ${t(l, `status.${r.status}` as Key)}${closing}`;
+      })
+      .join("\n");
+    await this.say(this.owner, "remind", { n: due.length, lines });
   }
 }

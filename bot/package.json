@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc",
-    "deploy:dev": "vitest run && wrangler deploy",
+    "deploy:dev": "vitest run && wrangler deploy --env=\"\"",
     "deploy:prod": "vitest run && wrangler deploy --env prod",
     "secrets:dev": "node scripts/secrets.mjs dev",
     "secrets:prod": "node scripts/secrets.mjs prod",
